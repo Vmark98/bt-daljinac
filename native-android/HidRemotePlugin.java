@@ -31,7 +31,6 @@ public class HidRemotePlugin extends Plugin {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     private final byte[] hidDescriptor = new byte[] {
-        // Keyboard (ID 1)
         (byte) 0x05, (byte) 0x01, (byte) 0x09, (byte) 0x06,
         (byte) 0xA1, (byte) 0x01, (byte) 0x85, (byte) 0x01,
         (byte) 0x05, (byte) 0x07, (byte) 0x19, (byte) 0xE0,
@@ -44,7 +43,6 @@ public class HidRemotePlugin extends Plugin {
         (byte) 0x25, (byte) 0x65, (byte) 0x05, (byte) 0x07,
         (byte) 0x19, (byte) 0x00, (byte) 0x29, (byte) 0x65,
         (byte) 0x81, (byte) 0x00, (byte) 0xC0,
-        // Mouse (ID 2)
         (byte) 0x05, (byte) 0x01, (byte) 0x09, (byte) 0x02,
         (byte) 0xA1, (byte) 0x01, (byte) 0x85, (byte) 0x02,
         (byte) 0x09, (byte) 0x01, (byte) 0xA1, (byte) 0x00,
@@ -59,7 +57,6 @@ public class HidRemotePlugin extends Plugin {
         (byte) 0x25, (byte) 0x7F, (byte) 0x75, (byte) 0x08,
         (byte) 0x95, (byte) 0x03, (byte) 0x81, (byte) 0x06,
         (byte) 0xC0, (byte) 0xC0,
-        // Consumer Control (ID 4)
         (byte) 0x05, (byte) 0x0C, (byte) 0x09, (byte) 0x01,
         (byte) 0xA1, (byte) 0x01, (byte) 0x85, (byte) 0x04,
         (byte) 0x15, (byte) 0x00, (byte) 0x26, (byte) 0xFF,
@@ -91,13 +88,16 @@ public class HidRemotePlugin extends Plugin {
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 connectedHost = device;
                 String name = device.getName() != null ? device.getName() : device.getAddress();
-                notifyListeners("connectionState", new JSObject()
-                    .put("connected", true)
-                    .put("name", name)
-                    .put("address", device.getAddress()));
+                JSObject info = new JSObject();
+                info.put("connected", true);
+                info.put("name", name);
+                info.put("address", device.getAddress());
+                notifyListeners("connectionState", info);
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 connectedHost = null;
-                notifyListeners("connectionState", new JSObject().put("connected", false));
+                JSObject info = new JSObject();
+                info.put("connected", false);
+                notifyListeners("connectionState", info);
             }
         }
     };
@@ -110,11 +110,12 @@ public class HidRemotePlugin extends Plugin {
             if (BluetoothDevice.ACTION_FOUND.equals(action)) {
                 BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
                 if (device != null && device.getAddress() != null) {
-                    String name = device.getName() != null ? device.getName() : "Nepoznat uređaj";
-                    notifyListeners("deviceFound", new JSObject()
-                        .put("name", name)
-                        .put("address", device.getAddress())
-                        .put("paired", device.getBondState() == BluetoothDevice.BOND_BONDED));
+                    String name = device.getName() != null ? device.getName() : "Nepoznat uredjaj";
+                    JSObject found = new JSObject();
+                    found.put("name", name);
+                    found.put("address", device.getAddress());
+                    found.put("paired", device.getBondState() == BluetoothDevice.BOND_BONDED);
+                    notifyListeners("deviceFound", found);
                 }
             } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action)) {
                 BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
@@ -131,7 +132,7 @@ public class HidRemotePlugin extends Plugin {
         IntentFilter filter = new IntentFilter();
         filter.addAction(BluetoothDevice.ACTION_FOUND);
         filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= 33) {
             getContext().registerReceiver(scanReceiver, filter, Context.RECEIVER_EXPORTED);
         } else {
             getContext().registerReceiver(scanReceiver, filter);
@@ -185,10 +186,11 @@ public class HidRemotePlugin extends Plugin {
             if (bonded != null) {
                 for (BluetoothDevice d : bonded) {
                     String name = d.getName() != null ? d.getName() : d.getAddress();
-                    list.put(new JSObject()
-                        .put("name", name)
-                        .put("address", d.getAddress())
-                        .put("paired", true));
+                    JSObject item = new JSObject();
+                    item.put("name", name);
+                    item.put("address", d.getAddress());
+                    item.put("paired", true);
+                    list.put(item);
                 }
             }
         }
@@ -228,7 +230,3 @@ public class HidRemotePlugin extends Plugin {
             adapter.cancelDiscovery();
         }
         BluetoothDevice device = adapter.getRemoteDevice(address);
-        if (device == null) {
-            call.reject("Uređaj nije pronađen.");
-            return;
-        }
