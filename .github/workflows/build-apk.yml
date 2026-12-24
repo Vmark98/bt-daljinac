@@ -31,7 +31,7 @@ jobs:
       - name: Ubacivanje Bluetooth HID plugina i dozvola
         run: |
           mkdir -p android/app/src/main/java/com/btdaljinac/app
-          cp native-android/HidRemotePlugin.kt android/app/src/main/java/com/btdaljinac/app/HidRemotePlugin.kt
+          cp native-android/HidRemotePlugin.java android/app/src/main/java/com/btdaljinac/app/HidRemotePlugin.java
           cp native-android/MainActivity.java android/app/src/main/java/com/btdaljinac/app/MainActivity.java
           sed -i 's|<application|<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />\n    <application|' android/app/src/main/AndroidManifest.xml
 
