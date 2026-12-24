@@ -1,18 +1,85 @@
-import React, { useRef, useState } from 'react';
-import { startBluetoothHid, sendTouch, sendKey, sendText } from './bluetoothBridge';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BtDevice,
+  startBluetoothHid,
+  getPairedDevices,
+  scanDevices,
+  connectDevice,
+  onDeviceFound,
+  onConnectionState,
+  onAppStatus,
+  sendTouch,
+  sendKey,
+  sendText,
+} from './bluetoothBridge';
 
 export default function App() {
   const [status, setStatus] = useState('Nije pokrenuto');
+  const [devices, setDevices] = useState<BtDevice[]>([]);
+  const [showList, setShowList] = useState(false);
   const [text, setText] = useState('');
   const lastPos = useRef<{ x: number; y: number } | null>(null);
   const moved = useRef(false);
 
+  useEffect(() => {
+    const offFound = onDeviceFound((dev) => {
+      setDevices((prev) =>
+        prev.some((d) => d.address === dev.address) ? prev : [...prev, dev]
+      );
+    });
+    const offConn = onConnectionState((st) => {
+      setStatus(st.connected ? `Povezano: ${st.name || 'Telefon'}` : 'Veza prekinuta');
+    });
+    const offApp = onAppStatus((st) => {
+      if (st.registered) {
+        setStatus('HID aktivan — izaberi telefon sa liste');
+      } else {
+        setStatus('HID nije uspeo da se registruje na ovom telefonu');
+      }
+    });
+    return () => {
+      offFound();
+      offConn();
+      offApp();
+    };
+  }, []);
+
   async function handleStart() {
     try {
       await startBluetoothHid();
-      setStatus('Spremno — upari BT Daljinac na drugom telefonu');
+      const paired = await getPairedDevices();
+      setDevices(paired);
+      setShowList(true);
+      setStatus('HID pokrenut — izaberi ili pretraži telefon');
     } catch (e) {
       setStatus('Greška: ' + String(e));
+    }
+  }
+
+  async function handleScan() {
+    try {
+      await startBluetoothHid();
+      const paired = await getPairedDevices();
+      setDevices(paired);
+      setShowList(true);
+      setStatus('Tražim Bluetooth uređaje u blizini...');
+      await scanDevices();
+    } catch (e) {
+      setStatus('Greška pretrage: ' + String(e));
+    }
+  }
+
+  async function handleConnect(dev: BtDevice) {
+    try {
+      setStatus(`Povezujem se sa ${dev.name}...`);
+      const res = await connectDevice(dev.address);
+      if (res.bonding) {
+        setStatus(`Potvrdi uparivanje na oba telefona (${dev.name})`);
+      } else {
+        setShowList(false);
+      }
+    } catch (e) {
+      setStatus('Greška povezivanja: ' + String(e));
     }
   }
 
@@ -46,18 +113,45 @@ export default function App() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: '#0f172a', color: '#f8fafc', padding: 16, fontFamily: 'sans-serif', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ minHeight: '100vh', boxSizing: 'border-box', background: '#0f172a', color: '#f8fafc', padding: '16px 16px 56px 16px', fontFamily: 'sans-serif', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <h2 style={{ margin: 0 }}>BT Daljinac</h2>
-      <button onClick={handleStart} style={{ padding: 12, borderRadius: 10, border: 'none', background: '#22c55e', color: '#052e16', fontWeight: 700 }}>
-        Pokreni Bluetooth HID
-      </button>
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button onClick={handleStart} style={{ flex: 1, padding: 12, borderRadius: 10, border: 'none', background: '#22c55e', color: '#052e16', fontWeight: 700 }}>
+          Pokreni HID
+        </button>
+        <button onClick={handleScan} style={{ flex: 1, padding: 12, borderRadius: 10, border: 'none', background: '#3b82f6', color: '#fff', fontWeight: 700 }}>
+          Pretraži uređaje
+        </button>
+      </div>
+
       <div style={{ fontSize: 13, color: '#cbd5e1' }}>{status}</div>
+
+      {showList && (
+        <div style={{ maxHeight: 170, overflowY: 'auto', background: '#1e293b', borderRadius: 12, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {devices.length === 0 && (
+            <div style={{ fontSize: 13, color: '#94a3b8', padding: 6 }}>
+              Nema pronađenih uređaja (uključi vidljivost Bluetooth-a na drugom telefonu)
+            </div>
+          )}
+          {devices.map((d) => (
+            <button
+              key={d.address}
+              onClick={() => handleConnect(d)}
+              style={{ textAlign: 'left', padding: 10, borderRadius: 8, border: 'none', background: '#334155', color: '#f8fafc', display: 'flex', justifyContent: 'space-between' }}
+            >
+              <span>{d.name}</span>
+              <span style={{ fontSize: 12, color: '#93c5fd' }}>{d.paired ? 'Uparen' : 'Poveži'}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <div
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        style={{ flex: 1, minHeight: 240, background: '#1e293b', borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', touchAction: 'none', userSelect: 'none' }}
+        style={{ flex: 1, minHeight: 200, background: '#1e293b', borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', touchAction: 'none', userSelect: 'none' }}
       >
         Tačped (prevuci za kursor, dodirni za klik)
       </div>
