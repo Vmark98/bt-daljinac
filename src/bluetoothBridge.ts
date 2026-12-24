@@ -1,11 +1,20 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
+export interface BtDevice {
+  name: string;
+  address: string;
+  paired: boolean;
+}
+
 interface HidRemoteNative {
   startHid(): Promise<{ ready: boolean }>;
-  connect(options: { address: string }): Promise<{ connecting: boolean }>;
+  getPairedDevices(): Promise<{ devices: BtDevice[] }>;
+  scanDevices(): Promise<{ scanning: boolean }>;
+  connect(options: { address: string }): Promise<{ connecting: boolean; bonding?: boolean }>;
   sendMouse(options: { buttons: number; dx: number; dy: number; wheel?: number }): Promise<void>;
   sendMedia(options: { code: number }): Promise<void>;
   sendKey(options: { modifier?: number; keyCode: number }): Promise<void>;
+  addListener(event: string, cb: (data: any) => void): Promise<{ remove: () => void }>;
 }
 
 const HidRemote = registerPlugin<HidRemoteNative>('HidRemote');
@@ -33,6 +42,46 @@ const normalizeSerbian = (text: string) =>
 export async function startBluetoothHid() {
   if (!isNative) return { ready: true };
   return HidRemote.startHid();
+}
+
+export async function getPairedDevices(): Promise<BtDevice[]> {
+  if (!isNative) return [];
+  const res = await HidRemote.getPairedDevices();
+  return res.devices || [];
+}
+
+export async function scanDevices() {
+  if (!isNative) return { scanning: false };
+  return HidRemote.scanDevices();
+}
+
+export async function connectDevice(address: string) {
+  if (!isNative) return { connecting: false };
+  return HidRemote.connect({ address });
+}
+
+export function onDeviceFound(cb: (device: BtDevice) => void) {
+  if (!isNative) return () => {};
+  const sub = HidRemote.addListener('deviceFound', cb);
+  return () => {
+    sub.then((s) => s.remove());
+  };
+}
+
+export function onConnectionState(cb: (state: { connected: boolean; name?: string }) => void) {
+  if (!isNative) return () => {};
+  const sub = HidRemote.addListener('connectionState', cb);
+  return () => {
+    sub.then((s) => s.remove());
+  };
+}
+
+export function onAppStatus(cb: (state: { registered: boolean }) => void) {
+  if (!isNative) return () => {};
+  const sub = HidRemote.addListener('appStatus', cb);
+  return () => {
+    sub.then((s) => s.remove());
+  };
 }
 
 export async function sendTouch(dx: number, dy: number, leftClick = false, wheel = 0) {
