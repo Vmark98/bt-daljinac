@@ -7,13 +7,18 @@ import android.bluetooth.BluetoothHidDevice;
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -22,6 +27,7 @@ public class HidRemotePlugin extends Plugin {
 
     private BluetoothHidDevice hidDevice = null;
     private BluetoothDevice connectedHost = null;
+    private boolean receiverRegistered = false;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     private final byte[] hidDescriptor = new byte[] {
@@ -63,18 +69,75 @@ public class HidRemotePlugin extends Plugin {
         (byte) 0xC0
     };
 
+    private BluetoothAdapter getAdapter() {
+        BluetoothManager manager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
+        return manager != null ? manager.getAdapter() : null;
+    }
+
     private final BluetoothHidDevice.Callback hidCallback = new BluetoothHidDevice.Callback() {
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean registered) {
+            JSObject data = new JSObject().put("registered", registered);
+            notifyListeners("appStatus", data);
+            if (registered && pluggedDevice != null && hidDevice != null) {
+                hidDevice.connect(pluggedDevice);
+            }
+        }
+
+        @SuppressLint("MissingPermission")
         @Override
         public void onConnectionStateChanged(BluetoothDevice device, int state) {
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 connectedHost = device;
-                notifyListeners("connectionState", new JSObject().put("connected", true).put("address", device.getAddress()));
+                String name = device.getName() != null ? device.getName() : device.getAddress();
+                notifyListeners("connectionState", new JSObject()
+                    .put("connected", true)
+                    .put("name", name)
+                    .put("address", device.getAddress()));
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 connectedHost = null;
                 notifyListeners("connectionState", new JSObject().put("connected", false));
             }
         }
     };
+
+    private final BroadcastReceiver scanReceiver = new BroadcastReceiver() {
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (BluetoothDevice.ACTION_FOUND.equals(action)) {
+                BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if (device != null && device.getAddress() != null) {
+                    String name = device.getName() != null ? device.getName() : "Nepoznat uređaj";
+                    notifyListeners("deviceFound", new JSObject()
+                        .put("name", name)
+                        .put("address", device.getAddress())
+                        .put("paired", device.getBondState() == BluetoothDevice.BOND_BONDED));
+                }
+            } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action)) {
+                BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
+                if (device != null && state == BluetoothDevice.BOND_BONDED && hidDevice != null) {
+                    hidDevice.connect(device);
+                }
+            }
+        }
+    };
+
+    private void ensureReceiver() {
+        if (receiverRegistered) return;
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(BluetoothDevice.ACTION_FOUND);
+        filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getContext().registerReceiver(scanReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            getContext().registerReceiver(scanReceiver, filter);
+        }
+        receiverRegistered = true;
+    }
 
     @SuppressLint("MissingPermission")
     @PluginMethod
@@ -83,12 +146,12 @@ public class HidRemotePlugin extends Plugin {
             call.reject("Potreban je Android 9 ili noviji.");
             return;
         }
-        BluetoothManager manager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
-        BluetoothAdapter adapter = manager != null ? manager.getAdapter() : null;
+        BluetoothAdapter adapter = getAdapter();
         if (adapter == null) {
             call.reject("Bluetooth nije dostupan.");
             return;
         }
+        ensureReceiver();
         adapter.getProfileProxy(getContext(), new BluetoothProfile.ServiceListener() {
             @Override
             public void onServiceConnected(int profile, BluetoothProfile proxy) {
@@ -101,8 +164,8 @@ public class HidRemotePlugin extends Plugin {
                     BluetoothHidDevice.SUBCLASS1_COMBO,
                     hidDescriptor
                 );
-                hid.registerApp(sdp, null, null, executor, hidCallback);
-                call.resolve(new JSObject().put("ready", true));
+                boolean started = hid.registerApp(sdp, null, null, executor, hidCallback);
+                call.resolve(new JSObject().put("ready", started));
             }
 
             @Override
@@ -114,65 +177,58 @@ public class HidRemotePlugin extends Plugin {
 
     @SuppressLint("MissingPermission")
     @PluginMethod
+    public void getPairedDevices(PluginCall call) {
+        BluetoothAdapter adapter = getAdapter();
+        JSArray list = new JSArray();
+        if (adapter != null) {
+            Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+            if (bonded != null) {
+                for (BluetoothDevice d : bonded) {
+                    String name = d.getName() != null ? d.getName() : d.getAddress();
+                    list.put(new JSObject()
+                        .put("name", name)
+                        .put("address", d.getAddress())
+                        .put("paired", true));
+                }
+            }
+        }
+        call.resolve(new JSObject().put("devices", list));
+    }
+
+    @SuppressLint("MissingPermission")
+    @PluginMethod
+    public void scanDevices(PluginCall call) {
+        BluetoothAdapter adapter = getAdapter();
+        if (adapter == null) {
+            call.reject("Bluetooth nije dostupan.");
+            return;
+        }
+        ensureReceiver();
+        if (adapter.isDiscovering()) {
+            adapter.cancelDiscovery();
+        }
+        boolean ok = adapter.startDiscovery();
+        call.resolve(new JSObject().put("scanning", ok));
+    }
+
+    @SuppressLint("MissingPermission")
+    @PluginMethod
     public void connect(PluginCall call) {
         String address = call.getString("address");
         if (address == null) {
             call.reject("Nedostaje Bluetooth adresa.");
             return;
         }
-        BluetoothManager manager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
-        BluetoothDevice device = (manager != null && manager.getAdapter() != null)
-            ? manager.getAdapter().getRemoteDevice(address)
-            : null;
+        BluetoothAdapter adapter = getAdapter();
+        if (adapter == null) {
+            call.reject("Bluetooth nije dostupan.");
+            return;
+        }
+        if (adapter.isDiscovering()) {
+            adapter.cancelDiscovery();
+        }
+        BluetoothDevice device = adapter.getRemoteDevice(address);
         if (device == null) {
-            call.reject("Uredjaj nije pronadjen.");
+            call.reject("Uređaj nije pronađen.");
             return;
         }
-        boolean ok = hidDevice != null && hidDevice.connect(device);
-        call.resolve(new JSObject().put("connecting", ok));
-    }
-
-    @SuppressLint("MissingPermission")
-    @PluginMethod
-    public void sendMouse(PluginCall call) {
-        if (connectedHost == null || hidDevice == null) {
-            call.reject("Nije povezano.");
-            return;
-        }
-        byte buttons = call.getInt("buttons", 0).byteValue();
-        byte dx = (byte) Math.max(-127, Math.min(127, call.getInt("dx", 0)));
-        byte dy = (byte) Math.max(-127, Math.min(127, call.getInt("dy", 0)));
-        byte wheel = (byte) Math.max(-127, Math.min(127, call.getInt("wheel", 0)));
-        hidDevice.sendReport(connectedHost, 2, new byte[] { buttons, dx, dy, wheel });
-        call.resolve();
-    }
-
-    @SuppressLint("MissingPermission")
-    @PluginMethod
-    public void sendMedia(PluginCall call) {
-        if (connectedHost == null || hidDevice == null) {
-            call.reject("Nije povezano.");
-            return;
-        }
-        int code = call.getInt("code", 0);
-        byte lo = (byte) (code & 0xFF);
-        byte hi = (byte) ((code >> 8) & 0xFF);
-        hidDevice.sendReport(connectedHost, 4, new byte[] { lo, hi });
-        hidDevice.sendReport(connectedHost, 4, new byte[] { 0x00, 0x00 });
-        call.resolve();
-    }
-
-    @SuppressLint("MissingPermission")
-    @PluginMethod
-    public void sendKey(PluginCall call) {
-        if (connectedHost == null || hidDevice == null) {
-            call.reject("Nije povezano.");
-            return;
-        }
-        byte modifier = call.getInt("modifier", 0).byteValue();
-        byte keyCode = call.getInt("keyCode", 0).byteValue();
-        hidDevice.sendReport(connectedHost, 1, new byte[] { modifier, 0x00, keyCode, 0x00, 0x00, 0x00, 0x00, 0x00 });
-        hidDevice.sendReport(connectedHost, 1, new byte[] { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 });
-        call.resolve();
-    }
-}
